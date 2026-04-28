@@ -1,0 +1,480 @@
+import json
+import os
+import time
+from datetime import datetime
+
+DATA_DIR = "data"
+
+# Default məlumatlar
+DEFAULT_USERS = {
+    "student1": {
+        "password": "1234",
+        "balance": 100.0,
+        "failed_attempts": 0,
+        "lock_until": None
+    }
+}
+
+DEFAULT_PRODUCTS = {
+    "Geyimlər": [
+        {"id": 1, "name": "T-Shirt", "price": 12.50},
+        {"id": 2, "name": "Hoodie", "price": 45.00},
+        {"id": 3, "name": "Jeans", "price": 60.00}
+    ],
+    "Elektronika": [
+        {"id": 4, "name": "Qulaqlıq", "price": 35.00},
+        {"id": 5, "name": "Powerbank", "price": 25.00},
+        {"id": 6, "name": "Siçan", "price": 15.00}
+    ],
+    "Kitablar": [
+        {"id": 7, "name": "Algorithms 101", "price": 20.00},
+        {"id": 8, "name": "Clean Code", "price": 55.00},
+        {"id": 9, "name": "Python Basics", "price": 30.00}
+    ]
+}
+
+# Yardımçı Funksiyalar
+def ensure_dir_and_files():
+    if not os.path.exists(DATA_DIR):
+        os.makedirs(DATA_DIR)
+    
+    users_path = os.path.join(DATA_DIR, "users.json")
+    if not os.path.exists(users_path):
+        with open(users_path, 'w', encoding='utf-8') as f:
+            json.dump(DEFAULT_USERS, f, indent=4, ensure_ascii=False)
+            
+    products_path = os.path.join(DATA_DIR, "products.json")
+    if not os.path.exists(products_path):
+        with open(products_path, 'w', encoding='utf-8') as f:
+            json.dump(DEFAULT_PRODUCTS, f, indent=4, ensure_ascii=False)
+
+def load_json(filename):
+    path = os.path.join(DATA_DIR, filename)
+    if not os.path.exists(path):
+        return {} if "users" in filename or "products" in filename else []
+    try:
+        with open(path, 'r', encoding='utf-8') as f:
+            return json.load(f)
+    except:
+        return {} if "users" in filename or "products" in filename else []
+
+def save_json(filename, data):
+    path = os.path.join(DATA_DIR, filename)
+    with open(path, 'w', encoding='utf-8') as f:
+        json.dump(data, f, indent=4, ensure_ascii=False)
+
+def log_event(username, message):
+    path = os.path.join(DATA_DIR, f"history_{username}.log")
+    timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    log_line = f"[{timestamp}] {message}\n"
+    with open(path, 'a', encoding='utf-8') as f:
+        f.write(log_line)
+
+def get_product_by_id(pid):
+    products = load_json("products.json")
+    for category, prods in products.items():
+        for p in prods:
+            if p["id"] == pid:
+                return category, p
+    return None, None
+
+# Auth / Login
+def login():
+    users = load_json("users.json")
+    
+    while True:
+        print("\n--- Giriş ---")
+        username = input("Username: ").strip()
+        
+        if username not in users:
+            print("Belə istifadəçi tapılmadı. (Default: student1)")
+            continue
+            
+        user_data = users[username]
+        
+        # Lock yoxlanışı
+        if user_data.get("lock_until"):
+            lock_time = datetime.fromisoformat(user_data["lock_until"])
+            if datetime.now() < lock_time:
+                remaining = int((lock_time - datetime.now()).total_seconds())
+                print(f"Hesabınız kilidlənib! Zəhmət olmasa {remaining} saniyə gözləyin.")
+                continue
+            else:
+                user_data["lock_until"] = None
+                user_data["failed_attempts"] = 0
+                save_json("users.json", users)
+
+        password = input("Password: ").strip()
+        
+        if user_data["password"] == password:
+            print("Giriş uğurludur!")
+            user_data["failed_attempts"] = 0
+            user_data["lock_until"] = None
+            save_json("users.json", users)
+            log_event(username, "LOGIN_SUCCESS")
+            return username
+        else:
+            user_data["failed_attempts"] = user_data.get("failed_attempts", 0) + 1
+            log_event(username, "LOGIN_FAIL (wrong password)")
+            print(f"Səhv şifrə! (Cəhd: {user_data['failed_attempts']}/3)")
+            
+            if user_data["failed_attempts"] >= 3:
+                print("3 uğursuz cəhd! 10 saniyəlik gözləmə (cooldown) tətbiq edilir...")
+                log_event(username, "LOGIN_FAIL (wrong password) -> COOLDOWN 10s")
+                user_data["lock_until"] = (datetime.now() + datetime.timedelta(seconds=10) if False else None) # simple fallback
+                
+                # Konsolda sayğac göstərmək
+                for i in range(10, 0, -1):
+                    print(f"\rGözləyin: {i} saniyə...", end="")
+                    time.sleep(1)
+                print("\rYenidən cəhd edə bilərsiniz.      ")
+                
+                user_data["failed_attempts"] = 0
+                
+            save_json("users.json", users)
+
+
+# Əsas menyu funksiyaları
+def show_categories(username):
+    products_db = load_json("products.json")
+    while True:
+        print("\n--- Kateqoriyalar ---")
+        cats = list(products_db.keys())
+        for idx, cat in enumerate(cats, 1):
+            print(f"{idx}) {cat}")
+        print("0) Geri")
+        
+        choice = input("Kateqoriya seçin: ").strip()
+        if choice == '0':
+            break
+        
+        try:
+            cat_idx = int(choice) - 1
+            if 0 <= cat_idx < len(cats):
+                selected_cat = cats[cat_idx]
+                show_products(username, selected_cat, products_db[selected_cat])
+            else:
+                print("Yanlış seçim.")
+        except ValueError:
+            print("Rəqəm daxil edin.")
+
+def show_products(username, category_name, products):
+    while True:
+        print(f"\n--- Məhsullar: {category_name} ---")
+        print("[ID] - Ad - Qiymət(AZN)")
+        for p in products:
+            print(f"[{p['id']}] {p['name']} - {p['price']} AZN")
+        print("0) Geri")
+        
+        choice = input("Məhsul ID-sini daxil edin (geri üçün 0): ").strip()
+        if choice == '0':
+            break
+        
+        try:
+            prod_id = int(choice)
+            selected_prod = next((p for p in products if p['id'] == prod_id), None)
+            
+            if selected_prod:
+                handle_product_action(username, category_name, selected_prod)
+            else:
+                print("Məhsul tapılmadı.")
+        except ValueError:
+            print("Düzgün ID daxil edin.")
+
+def handle_product_action(username, category, product):
+    print(f"\nSeçildi: {product['name']} ({product['price']} AZN)")
+    qty_str = input("Miqdar daxil edin (müsbət tam ədəd): ").strip()
+    try:
+        qty = int(qty_str)
+        if qty <= 0:
+            print("Miqdar müsbət olmalıdır!")
+            return
+    except ValueError:
+        print("Yanlış miqdar!")
+        return
+
+    print("\nƏməliyyat seçin:")
+    print("B -> Səbətə əlavə et")
+    print("F -> Favoritlərə əlavə et")
+    print("X -> Ləğv et / Geri dön")
+    
+    action = input("Seçim: ").strip().upper()
+    
+    if action == 'B':
+        basket = load_json(f"basket_{username}.json")
+        basket.append({
+            "id": product["id"], # For easy management
+            "category": category,
+            "product": product["name"],
+            "unit_price": product["price"],
+            "qty": qty,
+            "line_total": product["price"] * qty
+        })
+        save_json(f"basket_{username}.json", basket)
+        log_event(username, f"BASKET_ADD ({category}/{product['name']} x{qty})")
+        print("Səbətə əlavə edildi! (Balansdan hələ çıxılmayıb)")
+        
+    elif action == 'F':
+        favs = load_json(f"favorites_{username}.json")
+        # Check if already in favs
+        if not any(f["id"] == product["id"] for f in favs):
+            favs.append({
+                "id": product["id"],
+                "category": category,
+                "name": product["name"],
+                "price": product["price"]
+            })
+            save_json(f"favorites_{username}.json", favs)
+            log_event(username, f"FAVORITE_ADD ({category}/{product['name']})")
+            print("Favoritlərə əlavə edildi!")
+        else:
+            print("Bu məhsul artıq favoritlərdədir.")
+            
+    elif action == 'X':
+        print("Ləğv edildi.")
+    else:
+        print("Yanlış seçim.")
+
+def manage_basket(username):
+    while True:
+        basket = load_json(f"basket_{username}.json")
+        users = load_json("users.json")
+        balance = users[username]["balance"]
+        
+        print("\n--- Səbətim ---")
+        total_amount = 0
+        if not basket:
+            print("Səbət boşdur.")
+        else:
+            for idx, item in enumerate(basket, 1):
+                print(f"{idx}. [ID: {item.get('id', '?')}] {item['product']} - {item['qty']} ədəd x {item['unit_price']} AZN = {item['line_total']} AZN")
+                total_amount += item['line_total']
+            print("-" * 20)
+            print(f"Ümumi məbləğ: {total_amount} AZN")
+            print(f"Cari balans: {balance} AZN")
+
+        print("\nKomandalar:")
+        print(" list                   -> Səbəti yenilə/göstər")
+        print(" qty <id> <new_qty>     -> Miqdarı dəyiş (məs: qty 1 5)")
+        print(" remove <id>            -> Məhsulu sil (məs: remove 1)")
+        print(" clear                  -> Səbəti təmizlə")
+        print(" checkout               -> Alışı tamamla")
+        print(" back                   -> Geri")
+        
+        cmd_input = input("Komanda: ").strip().lower().split()
+        if not cmd_input:
+            continue
+            
+        cmd = cmd_input[0]
+        
+        if cmd == "back":
+            break
+        elif cmd == "list":
+            continue
+        elif cmd == "clear":
+            save_json(f"basket_{username}.json", [])
+            print("Səbət təmizləndi.")
+        elif cmd == "qty" and len(cmd_input) == 3:
+            try:
+                pid = int(cmd_input[1])
+                new_qty = int(cmd_input[2])
+                if new_qty <= 0:
+                    print("Miqdar 0-dan böyük olmalıdır.")
+                    continue
+                for item in basket:
+                    if item.get("id") == pid:
+                        item["qty"] = new_qty
+                        item["line_total"] = item["unit_price"] * new_qty
+                        save_json(f"basket_{username}.json", basket)
+                        print("Miqdar dəyişdirildi.")
+                        break
+                else:
+                    print("Bu ID ilə məhsul səbətdə yoxdur.")
+            except ValueError:
+                print("Format səhvdir.")
+                
+        elif cmd == "remove" and len(cmd_input) == 2:
+            try:
+                pid = int(cmd_input[1])
+                new_basket = [item for item in basket if item.get("id") != pid]
+                if len(new_basket) < len(basket):
+                    save_json(f"basket_{username}.json", new_basket)
+                    print("Məhsul silindi.")
+                else:
+                    print("Bu ID ilə məhsul səbətdə yoxdur.")
+            except ValueError:
+                print("Format səhvdir.")
+                
+        elif cmd == "checkout":
+            if not basket:
+                print("Səbət boşdur!")
+                continue
+                
+            if balance >= total_amount:
+                # Balansdan cix
+                users[username]["balance"] -= total_amount
+                save_json("users.json", users)
+                
+                # Purchases-ə yaz
+                purchases = load_json(f"purchases_{username}.json")
+                purchase_record = {
+                    "ts": datetime.now().isoformat(),
+                    "items": basket,
+                    "total": total_amount
+                }
+                purchases.append(purchase_record)
+                save_json(f"purchases_{username}.json", purchases)
+                
+                # Səbəti təmizlə
+                save_json(f"basket_{username}.json", [])
+                
+                log_msg = f"CHECKOUT_SUCCESS total={total_amount} | balance: {balance} -> {users[username]['balance']}"
+                log_event(username, log_msg)
+                print("Alış-veriş uğurla tamamlandı!")
+                break
+            else:
+                log_event(username, "CHECKOUT_FAIL (insufficient balance)")
+                print(f"Kifayət qədər balans yoxdur! (Çatışmayan: {total_amount - balance} AZN)")
+                
+        else:
+            print("Yanlış komanda formati!")
+
+def manage_favorites(username):
+    while True:
+        favs = load_json(f"favorites_{username}.json")
+        print("\n--- Favoritlərim ---")
+        if not favs:
+            print("Favorit siyahınız boşdur.")
+        else:
+            for idx, item in enumerate(favs, 1):
+                print(f"[{item['id']}] {item['category']} - {item['name']} ({item['price']} AZN)")
+        
+        print("\n1) Favoritdən Səbətə at")
+        print("2) Favoritdən sil")
+        print("0) Geri")
+        
+        choice = input("Seçim: ").strip()
+        if choice == '0':
+            break
+        elif choice == '1':
+            if not favs: continue
+            pid_str = input("Səbətə atmaq üçün Məhsul ID-si: ").strip()
+            try:
+                pid = int(pid_str)
+                fav_item = next((f for f in favs if f["id"] == pid), None)
+                if fav_item:
+                    qty = int(input("Miqdar: "))
+                    if qty > 0:
+                        basket = load_json(f"basket_{username}.json")
+                        basket.append({
+                            "id": fav_item["id"],
+                            "category": fav_item["category"],
+                            "product": fav_item["name"],
+                            "unit_price": fav_item["price"],
+                            "qty": qty,
+                            "line_total": fav_item["price"] * qty
+                        })
+                        save_json(f"basket_{username}.json", basket)
+                        log_event(username, f"BASKET_ADD_FROM_FAV ({fav_item['name']} x{qty})")
+                        print("Səbətə əlavə edildi!")
+                    else:
+                        print("Miqdar müsbət olmalıdır.")
+                else:
+                    print("ID tapılmadı.")
+            except ValueError:
+                print("Yanlış ID və ya miqdar.")
+                
+        elif choice == '2':
+            if not favs: continue
+            pid_str = input("Silmək üçün Məhsul ID-si: ").strip()
+            try:
+                pid = int(pid_str)
+                new_favs = [f for f in favs if f["id"] != pid]
+                if len(new_favs) < len(favs):
+                    save_json(f"favorites_{username}.json", new_favs)
+                    print("Favoritlərdən silindi.")
+                else:
+                    print("ID tapılmadı.")
+            except ValueError:
+                print("Yanlış ID.")
+
+def show_history(username):
+    print("\n--- Tarixçə (Son 20 əməliyyat) ---")
+    path = os.path.join(DATA_DIR, f"history_{username}.log")
+    if not os.path.exists(path):
+        print("Tarixçə boşdur.")
+        return
+        
+    with open(path, 'r', encoding='utf-8') as f:
+        lines = f.readlines()
+        
+    for line in lines[-20:]:
+        print(line.strip())
+
+def change_password(username):
+    users = load_json("users.json")
+    user = users[username]
+    
+    print("\n--- Şifrə Dəyişmə ---")
+    old_pw = input("Köhnə şifrəni daxil edin: ").strip()
+    
+    if old_pw != user["password"]:
+        print("Köhnə şifrə səhvdir!")
+        log_event(username, "PASSWORD_CHANGE_FAIL (wrong old password)")
+        return
+        
+    new_pw = input("Yeni şifrəni daxil edin (min 4 simvol): ").strip()
+    if len(new_pw) < 4:
+        print("Şifrə ən azı 4 simvol olmalıdır!")
+        return
+        
+    user["password"] = new_pw
+    save_json("users.json", users)
+    log_event(username, "PASSWORD_CHANGE_SUCCESS")
+    print("Şifrə uğurla dəyişdirildi!")
+
+def show_balance(username):
+    users = load_json("users.json")
+    balance = users[username]["balance"]
+    print(f"\nCari Balansınız: {balance} AZN")
+
+def main():
+    ensure_dir_and_files()
+    
+    print("=== Mini Mağaza Sisteminə Xoş Gəlmisiniz ===")
+    username = login()
+    
+    while True:
+        print("\n" + "="*30)
+        print("         ƏSAS MENYU")
+        print("="*30)
+        print("1) Kateqoriyalar")
+        print("2) Səbətim (gözləyənlər)")
+        print("3) Favoritlərim")
+        print("4) Tarixçə")
+        print("5) Settings (şifrəni dəyiş)")
+        print("6) Balansımı göstər")
+        print("0) Çıxış")
+        
+        choice = input("Seçiminiz: ").strip()
+        
+        if choice == '1':
+            show_categories(username)
+        elif choice == '2':
+            manage_basket(username)
+        elif choice == '3':
+            manage_favorites(username)
+        elif choice == '4':
+            show_history(username)
+        elif choice == '5':
+            change_password(username)
+        elif choice == '6':
+            show_balance(username)
+        elif choice == '0':
+            print("Sistemdən çıxılır. Hələlik!")
+            break
+        else:
+            print("Yanlış seçim. Yenidən cəhd edin.")
+
+if __name__ == "__main__":
+    main()
